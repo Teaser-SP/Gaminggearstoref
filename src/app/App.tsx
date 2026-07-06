@@ -13,6 +13,7 @@ import { CouponManagement } from './components/CouponManagement';
 import { AdminLoginSecure } from './components/AdminLoginSecure';
 import { AdminDashboard, type AdminSection } from './components/AdminDashboard';
 import { ProductManagement } from './components/ProductManagement';
+import { CatalogTable } from './components/CatalogTable';
 import { OrderManagement } from './components/OrderManagement';
 import { AdminLogs } from './components/AdminLogs';
 import { UserManagement } from './components/UserManagement';
@@ -23,6 +24,7 @@ import { AI_AGENT_PENDING_PRODUCTS } from './components/AI_AGENT_PENDING_PRODUCT
 import { ProductVerification } from './components/ProductVerification';
 import { ProductRepairEngine } from './components/ProductRepairEngine';
 import { BatchRepairWorkflow } from './components/BatchRepairWorkflow';
+import { AIOperations } from './components/AIOperations';
 import { Login } from './components/Login';
 import { Signup } from './components/Signup';
 import { UserMenu } from './components/UserMenu';
@@ -32,7 +34,15 @@ import { BrandProducts } from './components/BrandProducts';
 import { toast, Toaster } from 'sonner@2.0.3';
 import { validateAdminSession } from './utils/adminSecurity';
 
-type Page = 'home' | 'shop' | 'about' | 'checkout' | 'payment' | 'profile' | 'myOrders' | 'couponManagement' | 'admin' | 'productManagement' | 'orderManagement' | 'adminLogs' | 'userManagement' | 'databaseManagement' | 'calendar' | 'security' | 'aiDiscovery' | 'productVerification';
+type Page =
+  | 'home' | 'shop' | 'about' | 'checkout' | 'payment' | 'profile' | 'myOrders'
+  // Admin — catalog
+  | 'admin' | 'catalogTable' | 'productManagement' | 'orderManagement' | 'adminLogs'
+  | 'couponManagement' | 'userManagement' | 'databaseManagement'
+  // Admin — system
+  | 'calendar' | 'security' | 'aiDiscovery' | 'productVerification'
+  // Admin — AI
+  | 'repairEngine' | 'batchRepair' | 'aiOperations';
 
 type AccessMode = 'user' | 'admin' | null;
 
@@ -340,7 +350,7 @@ export default function App() {
 
   const handleAdminNavigate = (section: AdminSection) => {
     if (section === 'products') {
-      setCurrentPage('productManagement');
+      setCurrentPage('catalogTable');
     } else if (section === 'orders') {
       setCurrentPage('orderManagement');
     } else if (section === 'logs') {
@@ -355,14 +365,13 @@ export default function App() {
       setCurrentPage('calendar');
     } else if (section === 'security') {
       setCurrentPage('security');
-    } else if (section === 'ai-discovery') {
-      setCurrentPage('aiDiscovery');
-    } else if (section === 'product-verification') {
-      setCurrentPage('productVerification');
-    } else if (section === 'repair-engine') {
-      setCurrentPage('repairEngine');
     } else if (section === 'batch-repair') {
       setCurrentPage('batchRepair');
+    } else if (section === 'ai-operations') {
+      setCurrentPage('aiOperations');
+    } else if (section === 'categories' || section === 'emails' || section === 'settings') {
+      // Dedicated pages coming in Phase 2/4
+      setCurrentPage('admin');
     } else {
       setCurrentPage('admin');
     }
@@ -435,6 +444,8 @@ export default function App() {
         {/* Admin Page Content */}
         {currentPage === 'admin' ? (
           <AdminDashboard onLogout={handleAdminLogout} onNavigate={handleAdminNavigate} />
+        ) : currentPage === 'catalogTable' ? (
+          <CatalogTable onBack={() => setCurrentPage('admin')} />
         ) : currentPage === 'productManagement' ? (
           <ProductManagement onBack={() => setCurrentPage('admin')} />
         ) : currentPage === 'orderManagement' ? (
@@ -459,6 +470,8 @@ export default function App() {
           <ProductRepairEngine onBack={() => setCurrentPage('admin')} />
         ) : currentPage === 'batchRepair' ? (
           <BatchRepairWorkflow onBack={() => setCurrentPage('admin')} />
+        ) : currentPage === 'aiOperations' ? (
+          <AIOperations onBack={() => setCurrentPage('admin')} />
         ) : (
           <AdminDashboard onLogout={handleAdminLogout} onNavigate={handleAdminNavigate} />
         )}
@@ -630,6 +643,16 @@ export default function App() {
                   >
                     <User size={18} />
                     <span className="font-rajdhani font-semibold">My Profile</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      setCurrentPage('myOrders');
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-500 hover:to-pink-500 transition-all duration-300"
+                  >
+                    <ShoppingCart size={18} />
+                    <span className="font-rajdhani font-semibold">My Orders</span>
                   </button>
                   <button
                     onClick={() => {

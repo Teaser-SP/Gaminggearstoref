@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { User, ShoppingBag, LogOut, ChevronDown } from 'lucide-react';
+import { useAuth } from '../../hooks/useAuth';
 
 interface UserMenuProps {
   onLogout: () => void;
@@ -8,41 +9,41 @@ interface UserMenuProps {
 }
 
 export function UserMenu({ onLogout, onProfile, onMyOrders }: UserMenuProps) {
+  const { user, profile } = useAuth();
   const [showMenu, setShowMenu] = useState(false);
   const [profilePicture, setProfilePicture] = useState('');
   const [userName, setUserName] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Function to load profile data
+  // Function to load profile data — tries Supabase profile first, then localStorage
   const loadProfileData = () => {
+    // 1. Display name: Supabase full_name → localStorage username → email prefix
+    const sbName    = profile?.full_name ?? null;
+    const lsName    = localStorage.getItem('username') ?? null;
+    const emailName = user?.email ? user.email.split('@')[0] : null;
+    setUserName(sbName || lsName || emailName || 'User');
+
+    // 2. Avatar: Supabase avatar_url → localStorage userProfile.profilePicture → ''
+    const sbAvatar = (profile as any)?.avatar_url ?? null;
     const savedProfile = localStorage.getItem('userProfile');
-    const username = localStorage.getItem('username');
-    
-    if (username) {
-      setUserName(username);
-    }
-    
+    let lsAvatar: string | null = null;
     if (savedProfile) {
       try {
-        const profile = JSON.parse(savedProfile);
-        if (profile.profilePicture) {
-          setProfilePicture(profile.profilePicture);
-        }
-      } catch (error) {
-        console.error('Error loading profile picture:', error);
-      }
+        const parsed = JSON.parse(savedProfile);
+        lsAvatar = parsed.profilePicture ?? null;
+      } catch { /* ignore */ }
     }
+    setProfilePicture(sbAvatar || lsAvatar || '');
   };
 
   useEffect(() => {
-    // Load initial profile data
     loadProfileData();
+  // Re-run when Supabase auth state changes
+  }, [user, profile]);
 
-    // Listen for profile updates
-    const handleProfileUpdate = () => {
-      loadProfileData();
-    };
-
+  useEffect(() => {
+    // Also re-run when the legacy profileUpdated event fires
+    const handleProfileUpdate = () => loadProfileData();
     window.addEventListener('profileUpdated', handleProfileUpdate);
 
     function handleClickOutside(event: MouseEvent) {
@@ -50,9 +51,8 @@ export function UserMenu({ onLogout, onProfile, onMyOrders }: UserMenuProps) {
         setShowMenu(false);
       }
     }
-
     document.addEventListener('click', handleClickOutside);
-    
+
     return () => {
       window.removeEventListener('profileUpdated', handleProfileUpdate);
       document.removeEventListener('click', handleClickOutside);
@@ -84,23 +84,29 @@ export function UserMenu({ onLogout, onProfile, onMyOrders }: UserMenuProps) {
 
   return (
     <div ref={menuRef} className="relative flex items-center">
-      <button 
-        onClick={handleToggle} 
+      <button
+        onClick={handleToggle}
         className="flex items-center gap-2 group cursor-pointer hover:bg-white/10 rounded-full pr-3 transition-all"
       >
         <div className="relative">
-          <img
-            src={profilePicture || 'https://cdn-icons-png.flaticon.com/512/149/149071.png'}
-            alt="User Icon"
-            className="w-10 h-10 rounded-full border-2 border-white group-hover:border-cyan-400 transition-all object-cover shadow-lg"
-            onError={(e) => {
-              e.currentTarget.src = 'https://cdn-icons-png.flaticon.com/512/149/149071.png';
-            }}
-          />
+          {profilePicture ? (
+            <img
+              src={profilePicture}
+              alt="User Icon"
+              className="w-10 h-10 rounded-full border-2 border-white group-hover:border-cyan-400 transition-all object-cover shadow-lg"
+              onError={(e) => { e.currentTarget.style.display = 'none'; }}
+            />
+          ) : (
+            <div className="w-10 h-10 rounded-full border-2 border-white group-hover:border-cyan-400 transition-all bg-gradient-to-br from-cyan-600 to-blue-600 flex items-center justify-center shadow-lg">
+              <span className="font-rajdhani font-bold text-white text-sm uppercase">
+                {userName ? userName.charAt(0) : <User className="w-4 h-4" />}
+              </span>
+            </div>
+          )}
           <div className="absolute inset-0 rounded-full ring-2 ring-cyan-400 ring-offset-2 ring-offset-black opacity-0 group-hover:opacity-100 transition-opacity" />
         </div>
-        <ChevronDown 
-          className={`w-4 h-4 text-white transition-transform duration-300 ${showMenu ? 'rotate-180' : ''}`} 
+        <ChevronDown
+          className={`w-4 h-4 text-white transition-transform duration-300 ${showMenu ? 'rotate-180' : ''}`}
         />
       </button>
       
@@ -109,14 +115,20 @@ export function UserMenu({ onLogout, onProfile, onMyOrders }: UserMenuProps) {
           {/* User Info Header */}
           <div className="px-4 py-4 bg-gradient-to-r from-cyan-500/20 to-red-500/20 border-b border-cyan-400/30">
             <div className="flex items-center gap-3">
-              <img
-                src={profilePicture || 'https://cdn-icons-png.flaticon.com/512/149/149071.png'}
-                alt="User"
-                className="w-12 h-12 rounded-full border-2 border-cyan-400 object-cover"
-                onError={(e) => {
-                  e.currentTarget.src = 'https://cdn-icons-png.flaticon.com/512/149/149071.png';
-                }}
-              />
+              {profilePicture ? (
+                <img
+                  src={profilePicture}
+                  alt="User"
+                  className="w-12 h-12 rounded-full border-2 border-cyan-400 object-cover"
+                  onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-full border-2 border-cyan-400 bg-gradient-to-br from-cyan-600 to-blue-600 flex items-center justify-center flex-shrink-0">
+                  <span className="font-rajdhani font-bold text-white text-lg uppercase">
+                    {userName ? userName.charAt(0) : '?'}
+                  </span>
+                </div>
+              )}
               <div className="flex-1 min-w-0">
                 <p className="font-rajdhani font-bold text-white truncate">{userName || 'User'}</p>
                 <p className="font-inter text-xs text-cyan-400">Gaming Member</p>

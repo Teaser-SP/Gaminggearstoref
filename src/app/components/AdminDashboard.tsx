@@ -2,15 +2,13 @@ import { useState, useEffect } from 'react';
 import {
   Shield, Package, Tag, ShoppingCart, Users, Mail,
   Database, Settings, Activity, LogOut, BarChart3, TrendingUp,
-  Calendar, Lock, RefreshCw, Bot, Wrench, Zap
+  Calendar, Lock, RefreshCw, Bot, Zap, ChevronRight,
+  CheckCircle, AlertTriangle, Wrench, BarChart2,
 } from 'lucide-react';
 import { toast } from 'sonner@2.0.3';
 import { destroyAdminSession, validateAdminSession } from '../utils/adminSecurity';
-import { getAllProducts } from '../utils/api';
 import { supabase } from '../../lib/supabase';
-import { migrateFullCatalog } from '../../utils/migrateCatalog';
-import { repairCatalog } from '../../utils/repairMigration';
-import { generateMissingSpecs } from '../../utils/generateMissingSpecs';
+import { DashboardPage } from './DashboardPage';
 
 interface AdminDashboardProps {
   onLogout: () => void;
@@ -20,6 +18,7 @@ interface AdminDashboardProps {
 export type AdminSection =
   | 'dashboard'
   | 'products'
+  | 'categories'
   | 'coupons'
   | 'orders'
   | 'users'
@@ -29,332 +28,253 @@ export type AdminSection =
   | 'logs'
   | 'calendar'
   | 'security'
-  | 'ai-discovery'
-  | 'product-verification'
-  | 'repair-engine'
+  | 'ai-operations'
   | 'batch-repair';
+
+// ─── Navigation structure ──────────────────────────────────────────────────────
+
+const NAV_GROUPS = [
+  {
+    label: 'Catalog',
+    items: [
+      { id: 'products'   as AdminSection, icon: Package,  label: 'Products',   description: 'Manage & review catalog' },
+      { id: 'categories' as AdminSection, icon: Tag,      label: 'Categories', description: 'Category definitions' },
+    ],
+  },
+  {
+    label: 'AI Operations',
+    items: [
+      { id: 'ai-operations' as AdminSection, icon: Bot,     label: 'AI Operations', description: 'Jobs, health & settings' },
+      { id: 'batch-repair'  as AdminSection, icon: Zap,     label: 'Manual Repair',  description: 'Export → ChatGPT → Import' },
+    ],
+  },
+  {
+    label: 'Commerce',
+    items: [
+      { id: 'orders'  as AdminSection, icon: ShoppingCart, label: 'Orders',  description: 'View & manage orders' },
+      { id: 'coupons' as AdminSection, icon: Tag,          label: 'Coupons', description: 'Discount codes' },
+    ],
+  },
+  {
+    label: 'Users',
+    items: [
+      { id: 'users' as AdminSection, icon: Users, label: 'Users', description: 'Customer accounts' },
+    ],
+  },
+  {
+    label: 'System',
+    items: [
+      { id: 'database' as AdminSection, icon: Database,  label: 'Database',  description: 'Data management' },
+      { id: 'logs'     as AdminSection, icon: Activity,  label: 'Logs',      description: 'Activity history' },
+      { id: 'security' as AdminSection, icon: Lock,      label: 'Security',  description: 'Firewall & logs' },
+      { id: 'settings' as AdminSection, icon: Settings,  label: 'Settings',  description: 'Site config' },
+      { id: 'calendar' as AdminSection, icon: Calendar,  label: 'Calendar',  description: 'Order scheduling' },
+      { id: 'emails'   as AdminSection, icon: Mail,      label: 'Emails',    description: 'Contact messages' },
+    ],
+  },
+] as const;
+
+// ─── Component ─────────────────────────────────────────────────────────────────
 
 export function AdminDashboard({ onLogout, onNavigate }: AdminDashboardProps) {
   const [stats, setStats] = useState({
-    totalOrders: 0,
-    totalUsers: 0,
+    // Business KPIs
+    totalOrders:   0,
+    totalUsers:    0,
     totalProducts: 0,
-    activeCoupons: 0,
-    totalRevenue: 0,
+    totalRevenue:  0,
     pendingOrders: 0,
+    // AI catalog KPIs
+    productsVerified: 0,
+    productsNeedingReview: 0,
+    avgConfidence: 0,
+    pendingRepairs: 0,
   });
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Validate session on mount
     if (!validateAdminSession()) {
-      toast.error('Session expired. Please login again.', {
-        style: {
-          background: '#ff0000',
-          color: '#fff',
-          fontWeight: 'bold',
-        },
-      });
+      toast.error('Session expired. Please login again.');
       onLogout();
       return;
     }
-
     loadStats();
-
-    // Auto-refresh stats every 5 seconds if enabled
     if (autoRefresh) {
       const interval = setInterval(() => {
-        if (validateAdminSession()) {
-          loadStats();
-        } else {
-          onLogout();
-        }
-      }, 5000);
+        if (validateAdminSession()) loadStats();
+        else onLogout();
+      }, 30_000); // 30s — reduced from 5s to lower DB load
       return () => clearInterval(interval);
     }
   }, [autoRefresh]);
 
   const loadStats = async () => {
-    // Run all Supabase count queries in parallel.
-    // Active coupons remain localStorage-based until coupons are migrated to Supabase.
+    setLoading(true);
     const [
       ordersResult,
       usersResult,
       revenueResult,
       pendingResult,
-      productsResult,
+      catalogResult,
     ] = await Promise.allSettled([
-      // Total order count
       supabase.from('orders').select('*', { count: 'exact', head: true }),
-      // Registered user count
       supabase.from('user_profiles').select('*', { count: 'exact', head: true }),
-      // Total revenue: SUM(final_amount)
       supabase.from('orders').select('final_amount'),
-      // Pending orders count
       supabase.from('orders').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
-      // Product count via existing loader (handles specs/images join)
-      getAllProducts(),
+      // Fetch AI quality stats in one query
+      supabase.from('products').select('verification_status, overall_confidence, repair_status'),
     ]);
 
-    const totalOrders =
-      ordersResult.status === 'fulfilled' ? (ordersResult.value.count ?? 0) : 0;
+    const totalOrders  = ordersResult.status  === 'fulfilled' ? (ordersResult.value.count  ?? 0) : 0;
+    const totalUsers   = usersResult.status   === 'fulfilled' ? (usersResult.value.count   ?? 0) : 0;
+    const pendingOrders= pendingResult.status === 'fulfilled' ? (pendingResult.value.count ?? 0) : 0;
+    const totalRevenue = revenueResult.status === 'fulfilled' && revenueResult.value.data
+      ? revenueResult.value.data.reduce((s: number, r: { final_amount: string | number }) => s + Number(r.final_amount), 0)
+      : 0;
 
-    const totalUsers =
-      usersResult.status === 'fulfilled' ? (usersResult.value.count ?? 0) : 0;
+    // AI KPIs from products table
+    let totalProducts = 0, productsVerified = 0, productsNeedingReview = 0;
+    let confidenceSum = 0, pendingRepairs = 0;
+    if (catalogResult.status === 'fulfilled' && catalogResult.value.data) {
+      const rows = catalogResult.value.data as { verification_status: string; overall_confidence: number; repair_status: string }[];
+      totalProducts         = rows.length;
+      productsVerified      = rows.filter(r => r.verification_status === 'verified').length;
+      productsNeedingReview = rows.filter(r => r.verification_status === 'needs_review').length;
+      pendingRepairs        = rows.filter(r => r.repair_status === 'pending' || r.repair_status === 'failed').length;
+      confidenceSum         = rows.reduce((s, r) => s + (r.overall_confidence ?? 0), 0);
+    }
+    const avgConfidence = totalProducts > 0 ? Math.round(confidenceSum / totalProducts) : 0;
 
-    const totalRevenue =
-      revenueResult.status === 'fulfilled' && revenueResult.value.data
-        ? revenueResult.value.data.reduce(
-            (sum: number, row: { final_amount: string | number }) =>
-              sum + Number(row.final_amount),
-            0,
-          )
-        : 0;
-
-    const pendingOrders =
-      pendingResult.status === 'fulfilled' ? (pendingResult.value.count ?? 0) : 0;
-
-    const totalProducts =
-      productsResult.status === 'fulfilled' ? productsResult.value.length : 0;
-
-    // Coupons still localStorage-based — migrated in a later phase
-    const coupons = JSON.parse(localStorage.getItem('coupons') || '[]');
-    const activeCoupons = coupons.filter((c: any) => c.active).length;
-
-    setStats({ totalOrders, totalUsers, totalProducts, activeCoupons, totalRevenue, pendingOrders });
+    setStats({ totalOrders, totalUsers, totalProducts, totalRevenue, pendingOrders,
+               productsVerified, productsNeedingReview, avgConfidence, pendingRepairs });
+    setLoading(false);
   };
 
   const handleLogout = () => {
     destroyAdminSession();
-    toast.success('Admin logged out successfully', {
-      style: {
-        background: '#ff0000',
-        color: '#fff',
-        fontWeight: 'bold',
-        border: 'none',
-      },
-    });
+    toast.success('Logged out.');
     onLogout();
   };
 
-  const menuItems = [
-    { id: 'products' as AdminSection, icon: Package, label: 'Products', description: 'Manage inventory', color: 'from-blue-600 to-cyan-500' },
-    { id: 'coupons' as AdminSection, icon: Tag, label: 'Coupons', description: 'Discount codes', color: 'from-purple-600 to-pink-500' },
-    { id: 'orders' as AdminSection, icon: ShoppingCart, label: 'Orders', description: 'View all orders', color: 'from-green-600 to-emerald-500' },
-    { id: 'users' as AdminSection, icon: Users, label: 'Users', description: 'Manage customers', color: 'from-orange-600 to-yellow-500' },
-    { id: 'ai-discovery' as AdminSection, icon: Bot, label: 'AI Discovery', description: 'Auto product finder', color: 'from-purple-600 to-pink-600' },
-    { id: 'product-verification' as AdminSection, icon: Shield, label: 'Data Quality', description: 'Verify product data', color: 'from-cyan-600 to-teal-500' },
-    { id: 'repair-engine' as AdminSection, icon: Wrench, label: 'Repair Engine', description: 'Auto-heal catalog', color: 'from-orange-600 to-red-500' },
-    { id: 'batch-repair' as AdminSection, icon: Zap, label: 'Batch Repair', description: 'Export → ChatGPT → Import', color: 'from-cyan-600 to-green-500' },
-    { id: 'calendar' as AdminSection, icon: Calendar, label: 'Calendar', description: 'Order scheduling', color: 'from-cyan-600 to-blue-500' },
-    { id: 'security' as AdminSection, icon: Lock, label: 'Security', description: 'Firewall & logs', color: 'from-red-600 to-rose-500' },
-    { id: 'emails' as AdminSection, icon: Mail, label: 'Messages', description: 'Contact messages', color: 'from-pink-600 to-rose-500' },
-    { id: 'database' as AdminSection, icon: Database, label: 'Database', description: 'Data management', color: 'from-indigo-600 to-violet-500' },
-    { id: 'settings' as AdminSection, icon: Settings, label: 'Settings', description: 'Site config', color: 'from-gray-600 to-slate-500' },
-    { id: 'logs' as AdminSection, icon: Activity, label: 'Logs', description: 'Activity history', color: 'from-teal-600 to-cyan-500' },
-  ];
+  // ─── KPI card helper ────────────────────────────────────────────────────────
+
+  const KpiCard = ({
+    label, value, sub, icon: Icon, gradient, shadow,
+  }: { label: string; value: string | number; sub?: string; icon: React.ElementType; gradient: string; shadow: string }) => (
+    <div className={`bg-gradient-to-br ${gradient} rounded-xl p-5 shadow-[${shadow}]`}>
+      <div className="flex items-center justify-between mb-2">
+        <p className="text-white/80 font-inter text-sm">{label}</p>
+        <Icon className="w-5 h-5 text-white/60" />
+      </div>
+      <p className="font-rajdhani text-3xl text-white font-bold">{loading ? '—' : value}</p>
+      {sub && <p className="text-white/50 font-inter text-xs mt-0.5">{sub}</p>}
+    </div>
+  );
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] py-4 sm:py-8 px-3 sm:px-4">
-      <div className="container mx-auto max-w-7xl">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-8">
-          <div>
-            <div className="flex items-center gap-3 mb-2">
-              <Shield className="w-10 h-10 text-red-600 animate-pulse" />
-              <h1 className="font-orbitron text-3xl sm:text-4xl text-white">Admin Control Panel</h1>
+    <DashboardPage onNavigate={onNavigate} />
+  );
+
+  // ── Legacy render kept for reference — replaced by DashboardPage ──────────
+  // eslint-disable-next-line no-unreachable
+  return (
+    <div className="min-h-screen bg-[#0a0a0a]">
+      <div className="max-w-screen-xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+
+        {/* ── Header ──────────────────────────────────────────────────────── */}
+        <div className="flex items-center justify-between mb-8">
+          <div className="flex items-center gap-3">
+            <Shield className="w-8 h-8 text-red-500" />
+            <div>
+              <h1 className="font-orbitron text-2xl sm:text-3xl text-white">Admin Panel</h1>
+              <p className="text-gray-500 font-inter text-xs mt-0.5">AI-Powered Catalog Management</p>
             </div>
-            <p className="text-gray-400 font-inter">Complete system management and oversight</p>
           </div>
-          
-          <div className="flex flex-wrap gap-2">
+          <div className="flex items-center gap-2">
             <button
-              onClick={() => {
-                setAutoRefresh(!autoRefresh);
-                toast.success(`Auto-refresh ${!autoRefresh ? 'enabled' : 'disabled'}`, {
-                  style: {
-                    background: '#00ffff',
-                    color: '#000',
-                    fontWeight: 'bold',
-                  },
-                });
-              }}
-              className={`px-4 py-2 rounded-lg font-rajdhani font-semibold transition-all duration-300 active:scale-95 flex items-center gap-2 ${
-                autoRefresh 
-                  ? 'bg-green-600 hover:bg-green-700 text-white' 
-                  : 'bg-gray-600 hover:bg-gray-700 text-white'
-              }`}
+              onClick={() => { setAutoRefresh(v => !v); }}
+              title={autoRefresh ? 'Auto-refresh on (30s)' : 'Auto-refresh off'}
+              className={`p-2 rounded-lg transition-all ${autoRefresh ? 'bg-green-900/40 text-green-400' : 'bg-gray-800 text-gray-500'}`}
             >
-              <RefreshCw className={`w-4 h-4 ${autoRefresh ? 'animate-spin' : ''}`} />
-              {autoRefresh ? 'Auto-Refresh ON' : 'Auto-Refresh OFF'}
-            </button>
-            <button
-              onClick={async () => {
-                toast.info('Running catalog migration... check console for progress.');
-                try {
-                  await migrateFullCatalog();
-                  toast.success('Catalog migration complete! Check console for results.');
-                } catch (err: any) {
-                  toast.error(`Migration failed: ${err.message}`);
-                }
-              }}
-              className="bg-purple-600 text-white px-4 py-2 rounded-lg font-rajdhani font-semibold transition-all duration-300 hover:bg-purple-700 active:scale-95 flex items-center gap-2"
-            >
-              Run Catalog Migration
-            </button>
-            <button
-              onClick={async () => {
-                toast.info('Running repair migration... check console for progress.');
-                try {
-                  await repairCatalog();
-                  toast.success('Repair migration complete! Check console for results.');
-                } catch (err: any) {
-                  toast.error(`Repair failed: ${err.message}`);
-                }
-              }}
-              className="bg-yellow-600 text-white px-4 py-2 rounded-lg font-rajdhani font-semibold transition-all duration-300 hover:bg-yellow-700 active:scale-95 flex items-center gap-2"
-            >
-              Repair Specs & Images
-            </button>
-            <button
-              onClick={async () => {
-                toast.info('Generating missing specs... check console for progress.');
-                try {
-                  await generateMissingSpecs();
-                  toast.success('Spec generation complete! Check console for results.');
-                } catch (err: any) {
-                  toast.error(`Spec generation failed: ${err.message}`);
-                }
-              }}
-              className="bg-green-700 text-white px-4 py-2 rounded-lg font-rajdhani font-semibold transition-all duration-300 hover:bg-green-800 active:scale-95 flex items-center gap-2"
-            >
-              Generate Missing Specs
+              <RefreshCw className={`w-4 h-4 ${autoRefresh && loading ? 'animate-spin' : ''}`} />
             </button>
             <button
               onClick={handleLogout}
-              className="bg-red-600 text-white px-4 py-2 rounded-lg font-rajdhani font-semibold transition-all duration-300 hover:bg-red-700 active:scale-95 flex items-center gap-2"
+              className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-900/30 text-red-400 hover:bg-red-900/60 font-rajdhani font-semibold text-sm transition-all active:scale-95"
             >
-              <LogOut className="w-4 h-4" />
-              Logout
+              <LogOut className="w-4 h-4" /> Logout
             </button>
           </div>
         </div>
 
-        {/* Stats Overview */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-          <div className="bg-gradient-to-br from-cyan-600 to-blue-600 rounded-xl p-6 shadow-[0_0_20px_rgba(0,255,255,0.3)]">
-            <div className="flex items-center justify-between mb-2">
-              <BarChart3 className="w-8 h-8 text-white" />
-              <TrendingUp className="w-5 h-5 text-green-300" />
-            </div>
-            <h3 className="font-rajdhani text-4xl text-white mb-1">{stats.totalOrders}</h3>
-            <p className="text-cyan-100 font-inter text-sm">Total Orders</p>
-          </div>
+        {/* ── Business KPIs ────────────────────────────────────────────────── */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+          <KpiCard label="Total Orders"   value={stats.totalOrders}   icon={ShoppingCart} gradient="from-cyan-700 to-blue-700"    shadow="0_0_20px_rgba(0,200,255,0.2)" />
+          <KpiCard label="Registered Users" value={stats.totalUsers} icon={Users}        gradient="from-purple-700 to-pink-700"  shadow="0_0_20px_rgba(168,85,247,0.2)" />
+          <KpiCard label="Products"       value={stats.totalProducts} icon={Package}     gradient="from-orange-700 to-red-700"   shadow="0_0_20px_rgba(255,100,0,0.2)" />
+          <KpiCard label="Revenue"        value={`$${stats.totalRevenue.toFixed(0)}`} sub={`${stats.pendingOrders} pending`} icon={BarChart3} gradient="from-green-700 to-emerald-700" shadow="0_0_20px_rgba(34,197,94,0.2)" />
+        </div>
 
-          <div className="bg-gradient-to-br from-purple-600 to-pink-600 rounded-xl p-6 shadow-[0_0_20px_rgba(168,85,247,0.3)]">
-            <div className="flex items-center justify-between mb-2">
-              <Users className="w-8 h-8 text-white" />
-              <TrendingUp className="w-5 h-5 text-green-300" />
+        {/* ── AI Catalog KPIs ───────────────────────────────────────────────── */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-8">
+          <div className="bg-[#111] border border-green-800/40 rounded-xl p-4">
+            <div className="flex items-center gap-2 mb-1">
+              <CheckCircle className="w-4 h-4 text-green-400" />
+              <p className="text-gray-500 font-inter text-xs">Verified</p>
             </div>
-            <h3 className="font-rajdhani text-4xl text-white mb-1">{stats.totalUsers}</h3>
-            <p className="text-purple-100 font-inter text-sm">Registered Users</p>
+            <p className={`font-rajdhani text-2xl font-bold text-green-400`}>{loading ? '—' : stats.productsVerified}</p>
           </div>
-
-          <div className="bg-gradient-to-br from-orange-600 to-red-600 rounded-xl p-6 shadow-[0_0_20px_rgba(255,100,0,0.3)]">
-            <div className="flex items-center justify-between mb-2">
-              <Package className="w-8 h-8 text-white" />
-              <Activity className="w-5 h-5 text-green-300" />
+          <div className="bg-[#111] border border-yellow-800/40 rounded-xl p-4">
+            <div className="flex items-center gap-2 mb-1">
+              <AlertTriangle className="w-4 h-4 text-yellow-400" />
+              <p className="text-gray-500 font-inter text-xs">Needs Review</p>
             </div>
-            <h3 className="font-rajdhani text-4xl text-white mb-1">{stats.totalProducts}</h3>
-            <p className="text-orange-100 font-inter text-sm">Products Listed</p>
+            <p className="font-rajdhani text-2xl font-bold text-yellow-400">{loading ? '—' : stats.productsNeedingReview}</p>
           </div>
-
-          <div className="bg-gradient-to-br from-green-600 to-emerald-600 rounded-xl p-6 shadow-[0_0_20px_rgba(34,197,94,0.3)]">
-            <div className="flex items-center justify-between mb-2">
-              <Tag className="w-8 h-8 text-white" />
-              <Activity className="w-5 h-5 text-yellow-300" />
+          <div className="bg-[#111] border border-cyan-800/40 rounded-xl p-4">
+            <div className="flex items-center gap-2 mb-1">
+              <BarChart2 className="w-4 h-4 text-cyan-400" />
+              <p className="text-gray-500 font-inter text-xs">Avg Confidence</p>
             </div>
-            <h3 className="font-rajdhani text-4xl text-white mb-1">{stats.activeCoupons}</h3>
-            <p className="text-green-100 font-inter text-sm">Active Coupons</p>
+            <p className={`font-rajdhani text-2xl font-bold ${stats.avgConfidence >= 85 ? 'text-green-400' : stats.avgConfidence >= 60 ? 'text-yellow-400' : 'text-red-400'}`}>
+              {loading ? '—' : `${stats.avgConfidence}%`}
+            </p>
+          </div>
+          <div className="bg-[#111] border border-orange-800/40 rounded-xl p-4">
+            <div className="flex items-center gap-2 mb-1">
+              <Wrench className="w-4 h-4 text-orange-400" />
+              <p className="text-gray-500 font-inter text-xs">Pending Repairs</p>
+            </div>
+            <p className="font-rajdhani text-2xl font-bold text-orange-400">{loading ? '—' : stats.pendingRepairs}</p>
           </div>
         </div>
 
-        {/* Revenue and Quick Stats */}
-        <div className="bg-[#1a1a1a] rounded-xl p-6 border border-cyan-400 shadow-[0_0_20px_rgba(0,255,255,0.2)] mb-8">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-            <div>
-              <h2 className="font-rajdhani text-2xl text-cyan-400 mb-1">Total Revenue</h2>
-              <p className="font-orbitron text-4xl text-white">${stats.totalRevenue.toFixed(2)}</p>
-            </div>
-            <div className="flex gap-4">
-              <div className="text-center">
-                <p className="text-gray-400 font-inter text-sm mb-1">Pending Orders</p>
-                <p className="font-rajdhani text-2xl text-yellow-400">{stats.pendingOrders}</p>
+        {/* ── Navigation groups ────────────────────────────────────────────── */}
+        <div className="space-y-6">
+          {NAV_GROUPS.map(group => (
+            <div key={group.label}>
+              <p className="font-inter text-xs text-gray-600 uppercase tracking-widest mb-3 px-1">{group.label}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
+                {group.items.map(item => (
+                  <button
+                    key={item.id}
+                    onClick={() => onNavigate(item.id)}
+                    className="flex items-center gap-3 px-4 py-3 bg-[#111] border border-gray-800 rounded-xl hover:border-gray-600 hover:bg-[#1a1a1a] transition-all text-left group"
+                  >
+                    <item.icon className="w-5 h-5 text-gray-400 group-hover:text-white flex-shrink-0 transition-colors" />
+                    <div className="flex-1 min-w-0">
+                      <p className="font-rajdhani font-semibold text-sm text-white">{item.label}</p>
+                      <p className="font-inter text-xs text-gray-600 truncate">{item.description}</p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-gray-700 group-hover:text-gray-400 flex-shrink-0 transition-colors" />
+                  </button>
+                ))}
               </div>
-              <div className="text-center">
-                <p className="text-gray-400 font-inter text-sm mb-1">Completed</p>
-                <p className="font-rajdhani text-2xl text-green-400">{stats.totalOrders - stats.pendingOrders}</p>
-              </div>
             </div>
-          </div>
+          ))}
         </div>
 
-        {/* Management Sections */}
-        <div className="bg-[#1a1a1a] rounded-xl p-6 border border-red-600 shadow-[0_0_20px_rgba(255,0,0,0.2)]">
-          <h2 className="font-rajdhani text-2xl text-red-400 mb-6">Management Sections</h2>
-          
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {menuItems.map((item) => (
-              <button
-                key={item.id}
-                onClick={() => onNavigate(item.id)}
-                className={`bg-gradient-to-br ${item.color} rounded-xl p-6 text-left transition-all duration-300 hover:scale-105 hover:shadow-[0_0_25px_rgba(255,255,255,0.3)] active:scale-95 group`}
-              >
-                <item.icon className="w-10 h-10 text-white mb-3 group-hover:scale-110 transition-transform" />
-                <h3 className="font-rajdhani text-xl text-white mb-1">{item.label}</h3>
-                <p className="text-gray-200 font-inter text-sm opacity-90">{item.description}</p>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Quick Actions */}
-        <div className="mt-6 bg-[#1a1a1a] rounded-xl p-6 border border-yellow-600 shadow-[0_0_20px_rgba(255,255,0,0.1)]">
-          <h2 className="font-rajdhani text-xl text-yellow-400 mb-4">Quick Actions</h2>
-          <div className="flex flex-wrap gap-3">
-            <button
-              onClick={() => onNavigate('ai-discovery')}
-              className="bg-gradient-to-r from-purple-600 to-pink-600 text-white px-4 py-2 rounded-lg font-rajdhani font-semibold transition-all duration-300 hover:from-purple-700 hover:to-pink-700 active:scale-95 flex items-center gap-2"
-            >
-              <Bot className="w-5 h-5" />
-              🤖 AI Discovery
-            </button>
-            <button
-              onClick={() => onNavigate('products')}
-              className="bg-blue-600 text-white px-4 py-2 rounded-lg font-rajdhani font-semibold transition-all duration-300 hover:bg-blue-700 active:scale-95"
-            >
-              + Add Product
-            </button>
-            <button
-              onClick={() => onNavigate('coupons')}
-              className="bg-purple-600 text-white px-4 py-2 rounded-lg font-rajdhani font-semibold transition-all duration-300 hover:bg-purple-700 active:scale-95"
-            >
-              + Create Coupon
-            </button>
-            <button
-              onClick={() => onNavigate('orders')}
-              className="bg-green-600 text-white px-4 py-2 rounded-lg font-rajdhani font-semibold transition-all duration-300 hover:bg-green-700 active:scale-95"
-            >
-              View Orders
-            </button>
-            <button
-              onClick={() => onNavigate('database')}
-              className="bg-indigo-600 text-white px-4 py-2 rounded-lg font-rajdhani font-semibold transition-all duration-300 hover:bg-indigo-700 active:scale-95"
-            >
-              Export Data
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );
