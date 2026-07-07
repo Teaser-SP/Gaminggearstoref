@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { AuthProvider } from '../contexts/AuthContext';
 import { ShoppingCart, Gamepad2, LogIn, Menu, X, User, Shield } from 'lucide-react';
+import { HomePage } from './components/HomePage';
 import { Shop } from './components/Shop';
 import { Cart } from './components/Cart';
 import { AboutUs } from './components/AboutUs';
@@ -392,26 +393,8 @@ export default function App() {
     setCurrentPage('home');
   };
 
-  const products = [
-    {
-      title: 'Gaming Keyboard',
-      description: 'High-performance mechanical keyboard with RGB lighting.',
-      imageUrl: 'https://images.unsplash.com/photo-1643869094397-962f806fe3ab?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxnYW1pbmclMjBrZXlib2FyZCUyMFJHQnxlbnwxfHx8fDE3NjExNTEyOTV8MA&ixlib=rb-4.1.0&q=80&w=1080',
-      category: 'Peripherals',
-    },
-    {
-      title: 'Gaming Mouse',
-      description: 'Ultra-responsive gaming mouse with precision tracking.',
-      imageUrl: 'https://images.unsplash.com/photo-1628832307345-7404b47f1751?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxnYW1pbmclMjBtb3VzZXxlbnwxfHx8fDE3NjExNTQ5MTZ8MA&ixlib=rb-4.1.0&q=80&w=1080',
-      category: 'Peripherals',
-    },
-    {
-      title: 'Gaming Headset',
-      description: 'Surround sound headset for the best immersive experience.',
-      imageUrl: 'https://images.unsplash.com/photo-1677086813101-496781a0f327?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxnYW1pbmclMjBoZWFkc2V0fGVufDF8fHx8MTc2MTE4MDkxMXww&ixlib=rb-4.1.0&q=80&w=1080',
-      category: 'Audio',
-    },
-  ];
+  // Home page data is now managed by homeRepository via HomePage component.
+  // The hardcoded products array has been removed.
 
   // Render Admin Interface
   if (accessMode === 'admin') {
@@ -683,8 +666,24 @@ export default function App() {
 
       {/* User Page Content */}
       {currentPage === 'home' ? (
+        <HomePage
+          onShopNow={handleShopNow}
+          onBrandClick={(brand) => {
+            setSelectedHomeBrand(brand);
+          }}
+          onCategoryClick={(category) => {
+            setShopCategory(category);
+            setShopBrand('');
+            setCurrentPage('shop');
+          }}
+          onAddToCart={handleAddToCart}
+          onOpenLogin={handleOpenLogin}
+          accessMode={accessMode}
+        />
+      ) : currentPage === 'home_legacy_removed' ? (
+        /* REMOVED: hardcoded hero/brand/product JSX replaced by HomePage component */
         <>
-          {/* Hero Section */}
+          {/* Hero Section — legacy, unreachable */}
           <div
             className="h-[60vh] flex flex-col items-center justify-center text-center px-5 relative"
             style={{
